@@ -50,7 +50,7 @@ def main():
     
     # # CPU编码
     # save_avif(img, Path("../cvAutoTrack/resource/GIMAP90.avif"), quality=90, speed=0)
-    save_avif_png_dir("../cvat_rc_beta/assets","../cvat_rc_beta/assets",90,0,bg_color='black')
+    save_avif_png_dir("../cvat_rc_beta_v1/assets","../cvat_rc_beta_v1/assets",90,0,bg_color='black')
 
 if __name__ == "__main__":
     main()
