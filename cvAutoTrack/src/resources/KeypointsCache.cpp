@@ -42,7 +42,7 @@ bool MapKeypointCache::serialize(const fs::path& outFileName)
 bool MapKeypointCache::deSerialize(const fs::path& infileName, bool version_only)
 {
     try {
-	    std::ifstream ifs(infileName, std::fstream::out | std::fstream::binary);
+	    std::ifstream ifs(infileName, std::fstream::in | std::fstream::binary);
         if (!ifs.is_open())
         {
             return false;
