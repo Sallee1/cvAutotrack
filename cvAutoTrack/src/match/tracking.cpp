@@ -15,8 +15,6 @@ void Tracking::setMiniMap(const GenshinMinimap& minimap)
 {
 	// img_minimap_padding → 带遮罩+padding，用于特征点匹配
 	m_miniMapMat = minimap.img_minimap_padding.clone();
-	// img_minimap → 原始裁剪（无遮罩无padding），用于相位相关
-	m_miniMapCenter = minimap.img_viewer.clone();
 	m_miniMapDiameter = minimap.minimap_diameter;
 
 	//灰度化处理，避免一些算法bug，如FAST
@@ -28,18 +26,10 @@ void Tracking::setMiniMap(const GenshinMinimap& minimap)
 			cv::cvtColor(mat, mat, cv::COLOR_BGR2GRAY);
 	};
 	toGray(m_miniMapMat);
-	toGray(m_miniMapCenter);
 }
 
 void Tracking::setMatchAllMapNext() {
     m_isMatchAllMap = true;
-}
-
-/**
- * @brief 强制下一次不使用惯性导航
- */
-void Tracking::setNoInertialNavigatorNext() {
-    m_isNoInertialNavigator = true;
 }
 
 bool Tracking::Init(const std::shared_ptr<IMatcher>& matcher)
@@ -142,7 +132,6 @@ void Tracking::match()
 			m_last_pos = m_pos;
 			m_isMatchAllMap = false;
 			m_is_success_match = true;
-			m_inertial.reset();
 #ifdef _CVAT_DEBUG_LOG
                 printf("[DEBUG] 全局匹配成功\n");
 #endif
@@ -165,7 +154,6 @@ void Tracking::match()
 			m_last_pos = m_pos;
 			m_isMatchAllMap = false;
 			m_is_success_match = true;
-			m_inertial.reset();
 #ifdef _CVAT_DEBUG_LOG
             printf("[DEBUG] 局部匹配成功\n");
 #endif
@@ -176,142 +164,16 @@ void Tracking::match()
 		m_is_success_match = false;
 
 		if (m_last_pos.x == 0 && m_last_pos.y == 0)
-			break;  // 无有效历史位置，无法惯性导航
-		if (m_miniMapCenter.empty())
-			break;
+			break;  // 无有效历史位置
 
-        // 不使用惯性导航
-        if (m_isNoInertialNavigator)
-        {
-            m_isMatchAllMap = true;
-            m_isNoInertialNavigator = false;
-            break;
-        }
-
-		// B2. 特征匹配失败 → 惯性导航补位（帧间相位相关）
-		double peak = 0.0;
-		cv::Point2d diff_delta = {NAN, NAN};
-		double pixel_dist = 0.0;
-
-		if (!m_inertial.hasLastFrame()
-			|| m_inertial.last_frame.size() != m_miniMapCenter.size())
-		{
-			// 首帧或尺寸不一致 → 无法做帧间相关，跳过本帧
-			peak = 0.0;
-		}
-		else
-		{
-			diff_delta = DiffMatch::phaseCorrelate(
-				m_inertial.last_frame, m_miniMapCenter, peak);
-		}
-
-		// B2a. 一票否决：峰值突降 → 场景剧变（传送） → 切全局匹配
-		if (m_inertial.needsVeto(peak))
-		{
-			m_isMatchAllMap = true;
-			m_isContinuity = false;
-			m_inertial.reset();
-			break;
-		}
-
-		// B2b. 相位相关可靠 → 积分位移更新位置
-		double displacement = 0.0;  // 坐标空间位移
-		if (peak >= DiffMatch::CONFIDENCE_THRESHOLD
-			&& !std::isnan(diff_delta.x) && !std::isnan(diff_delta.y))
-		{
-			pixel_dist = std::sqrt(
-				diff_delta.x * diff_delta.x +
-				diff_delta.y * diff_delta.y);
-
-			double scale = m_tracking_scale;
-			double new_x = m_last_pos.x + diff_delta.x * scale;
-			double new_y = m_last_pos.y + diff_delta.y * scale;
-
-			double coord_dist = pixel_dist * scale;
-			if (coord_dist < DEFAULT_SOME_MAP_SIZE_R)
-			{
-				m_pos.x = new_x;
-				m_pos.y = new_y;
-				m_last_pos = m_pos;
-				m_is_success_match = true;
-				displacement = coord_dist;
+		// B2. 特征匹配失败 → 下一次切全局匹配重新定位
+		m_isMatchAllMap = true;
+		m_isContinuity = false;
 #ifdef _CVAT_DEBUG_LOG
-                printf("[DEBUG] 惯性导航成功\n");
+		printf("[DEBUG] 局部匹配失败，切全局匹配\n");
 #endif
-			}
-		}
-
-		m_inertial.record(peak, displacement, pixel_dist);
-
-		// 进入惯性模式首帧 → 缓存关键帧，供 B2c 大步校正使用
-		if (m_is_success_match && !m_inertial.hasKeyframe())
-		{
-			m_inertial.captureKeyframe(m_miniMapCenter, m_pos);
-		}
-
-		// B2c. 漂移超阈值 → 大步关键帧校正
-		if (m_inertial.needsCorrection())
-		{
-			m_inertial.markCorrectionAttempted();
-
-			if (m_inertial.hasKeyframe())
-			{
-				double kf_peak = 0.0;
-				cv::Point2d kf_delta = DiffMatch::phaseCorrelate(
-					m_inertial.keyframe, m_miniMapCenter, kf_peak);
-
-				if (kf_peak >= InertialNavigator::KEYFRAME_PEAK_THRESHOLD
-					&& !std::isnan(kf_delta.x) && !std::isnan(kf_delta.y))
-				{
-					double scale = m_tracking_scale;
-					double corrected_x = m_inertial.keyframe_pos.x + kf_delta.x * scale;
-					double corrected_y = m_inertial.keyframe_pos.y + kf_delta.y * scale;
-
-					double kf_distance = std::sqrt(
-						kf_delta.x * kf_delta.x +
-						kf_delta.y * kf_delta.y) * scale;
-
-					if (kf_distance < DEFAULT_SOME_MAP_SIZE_R)
-					{
-						m_pos.x = corrected_x;
-						m_pos.y = corrected_y;
-						m_last_pos = m_pos;
-						m_is_success_match = true;
-						// 刷新关键帧
-						m_inertial.captureKeyframe(m_miniMapCenter, m_pos);
-#ifdef _CVAT_DEBUG_LOG
-						printf("[DEBUG] 惯性导航校准成功\n");
-#endif
-						break;
-					}
-				}
-			}
-
-			// 关键帧校正失败 → 切全局匹配
-			m_isMatchAllMap = true;
-			m_isContinuity = false;
-			m_inertial.reset();
-#ifdef _CVAT_DEBUG_LOG
-			printf("[DEBUG] 关键帧校正失败，切全局匹配\n");
-#endif
-		}
-
-		// B2d. 惯性超限 → 终止惯性，切全局匹配（避免累积误差过大）
-		if (m_inertial.consecutive_frames >= InertialNavigator::MAX_INERTIAL_FRAMES)
-		{
-			m_isMatchAllMap = true;
-			m_isContinuity = false;
-			m_inertial.reset();
-#ifdef _CVAT_DEBUG_LOG
-			printf("[DEBUG] 惯性导航超限，切全局匹配\n");
-#endif
-			break;
-		}
 
 	} while (false);
-
-	// 每帧更新惯性导航的上一帧，保持帧间相位相关随时可用
-	m_inertial.updateLastFrame(m_miniMapCenter);
 }
 
 cv::Point2d Tracking::match_continuity(bool& calc_continuity_is_faile)

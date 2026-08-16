@@ -24,7 +24,6 @@ set(CVAT_SOURCES
     src/genshin/genshin.screen.cpp
     src/genshin/match/position/genshin.match.position.cpp
 
-    src/match/diff/DiffMatch.cpp
     src/match/IMatcher.cpp
     src/match/algorithm/FlannIndexedMatcher.cpp
     src/match/algorithm/FaissIndexedMatcher.cpp
@@ -83,9 +82,7 @@ set(CVAT_HEADERS
     src/genshin/genshin.screen.h
     src/genshin/match/position/genshin.match.position.h
 
-    src/match/diff/DiffMatch.h
     src/match/IMatcher.h
-    src/match/InertialNavigator.h
     src/match/match.include.h
     src/match/match.uid.h
     src/match/tracking.h
@@ -113,7 +110,7 @@ set(CVAT_HEADERS
 
 add_library(cvAutoTrack SHARED ${CVAT_HEADERS} ${CVAT_SOURCES})
 
-target_include_directories(cvAutoTrack PRIVATE ${CVAT_INCLUDE_DIRS} "C:/Packages/spdlog/include")
+target_include_directories(cvAutoTrack PRIVATE ${CVAT_INCLUDE_DIRS})
 
 # 导出宏
 target_compile_definitions(cvAutoTrack PRIVATE CVAUTOTRACK_EXPORTS)
@@ -156,6 +153,9 @@ target_link_libraries(cvAutoTrack PRIVATE
 
     # 纯头库（仅传递 include 路径）
     nlohmann_json::nlohmann_json
+
+    # 日志（spdlog header-only + fmt 静态库）
+    spdlog::spdlog  fmt::fmt
 
     # Windows
     dxgi  windowsapp   Rpcrt4

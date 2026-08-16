@@ -196,7 +196,7 @@ void TianLi::Genshin::Match::get_avatar_position(const GenshinMinimap& genshin_m
 
     if (is_no_inertial_navigator)
     {
-        g_surf_match.setNoInertialNavigatorNext();
+        g_surf_match.setMatchAllMapNext();
     }
 	g_surf_match.match();
 

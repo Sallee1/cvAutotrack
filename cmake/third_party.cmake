@@ -46,3 +46,20 @@ if(NOT TARGET nlohmann_json::nlohmann_json)
   set_target_properties(nlohmann_json::nlohmann_json PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${NLOHMANN_JSON_DIR}/include")
 endif()
+
+# spdlog（header-only，自带外部 fmt 头文件）
+set(SPDLOG_DIR "C:/Packages/spdlog" CACHE PATH "spdlog 根目录")
+if(NOT TARGET spdlog::spdlog)
+  add_library(spdlog::spdlog INTERFACE IMPORTED)
+  set_target_properties(spdlog::spdlog PROPERTIES
+    INTERFACE_INCLUDE_DIRECTORIES "${SPDLOG_DIR}/include")
+endif()
+
+# fmt（spdlog 依赖，静态库链接）
+set(FMT_DIR "C:/Packages/spdlog" CACHE PATH "fmt 根目录")
+if(NOT TARGET fmt::fmt)
+  add_library(fmt::fmt STATIC IMPORTED)
+  set_target_properties(fmt::fmt PROPERTIES
+    IMPORTED_LOCATION "${FMT_DIR}/lib/fmt.lib"
+    INTERFACE_INCLUDE_DIRECTORIES "${FMT_DIR}/include")
+endif()

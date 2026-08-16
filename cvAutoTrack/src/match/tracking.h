@@ -1,7 +1,6 @@
 #pragma once
 #include "utils/Utils.h"
 #include <match/IMatcher.h>
-#include <match/diff/DiffMatch.h>
 
 // 特征点匹配的剔除因子，越大越宽松
 constexpr double LOWE_RATIO_THRESH = 0.75;
@@ -20,13 +19,10 @@ struct MapKeypointCache;
 struct KeypointGridLSH;
 struct GenshinMinimap;
 
-#include <match/InertialNavigator.h>
-
 class Tracking
 {
 	cv::Mat m_mapMat;
 	cv::Mat m_miniMapMat;		    // 带遮罩+padding 版，用于特征点匹配
-	cv::Mat m_miniMapCenter;		// 原始裁剪版（无遮罩无padding），用于相位相关
 	float m_miniMapDiameter = 0;
 
 	cv::Point2d m_pos;
@@ -41,7 +37,7 @@ public:
 	IMatcher::KeyMatPoint m_map_kp;
 	std::unique_ptr<KeypointGridLSH> m_lsh_index;
 
-    double m_tracking_scale = 1.0;      // 缩放参考，用于惯性导航（由特征匹配更新）
+    double m_tracking_scale = 1.0;      // 缩放参考（由特征匹配更新）
     double m_tracking_scale_smooth = 1.0; // 平滑后的缩放系数
     int m_scale_sample_count = 0;        // 平滑窗口样本数
 
@@ -76,8 +72,6 @@ public:
         m_tracking_scale = m_tracking_scale_smooth;
     }
 
-    InertialNavigator m_inertial;       // 惯性导航状态（校正决策 + 传送检测）
-
 	bool m_isInit = false;
 	bool m_isContinuity = false;
 
@@ -88,7 +82,6 @@ public:
 	 * @brief 设置小地图图像
 	 * @param minimap GenshinMinimap 结构体
 	 *        - img_minimap_padding 用于特征点匹配
-	 *        - img_minimap 用于相位相关
 	 *        - minimap_diameter 用于边缘剔除
 	 */
 	void setMiniMap(const GenshinMinimap& minimap);
@@ -97,11 +90,6 @@ public:
      * @brief 强制下一次使用全局匹配
      */
     void setMatchAllMapNext();
-
-    /**
-     * @brief 强制下一次不使用惯性导航
-     */
-    void setNoInertialNavigatorNext();
 
 
 	bool Init(const std::shared_ptr<IMatcher>& matcher);
@@ -126,7 +114,4 @@ private:
 	//全图匹配
 	//cv::Point2d match_all_map(bool& calc_is_faile,double& stdev, double minimap_scale_param = 1.0);
 	bool m_isMatchAllMap = true;
-
-    // 不使用惯性导航
-	bool m_isNoInertialNavigator = false;
 };
