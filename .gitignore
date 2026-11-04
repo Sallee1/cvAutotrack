@@ -293,3 +293,8 @@ CMakeUserPresets.json
 *.o
 *.a
 *.so
+
+*.png
+*.jpg
+*.jpeg
+*.avif

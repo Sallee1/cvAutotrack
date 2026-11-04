@@ -82,6 +82,19 @@ static bool iequals(const std::string& a, const std::string& b)
 }
 
 //=============================================================================
+// MD5 摘要格式校验：必须为 32 位十六进制字符
+// 用于 dependents.json.md5 的前置校验，防止服务器返回 200 但内容为错误页
+//=============================================================================
+static bool isValidMD5Hex(const std::string& s)
+{
+    if (s.size() != 32) return false;
+    for (char c : s)
+        if (!std::isxdigit(static_cast<unsigned char>(c)))
+            return false;
+    return true;
+}
+
+//=============================================================================
 // 日期时间比较（用于 metadata.json 的 update_time）
 // 格式: "YYYY-M-D HH:MM:SS" 或 "YYYY-MM-DD HH:MM:SS"
 // 返回: -1 (t1 < t2), 0 (相等), 1 (t1 > t2)
@@ -106,7 +119,12 @@ static int compareUpdateTime(const std::string& t1, const std::string& t2)
 //=============================================================================
 class GIMapDownloaderImpl {
 public:
-    GIMapDownloaderImpl() = default;
+    GIMapDownloaderImpl()
+        : downloader(32)
+    {
+        // 失败任务由下载器内部自动重试（最多 3 次），无需调用方外置重试
+        downloader.setRetryCount(3);
+    }
     ~GIMapDownloaderImpl() = default;
 
     //-------------------------------------------------------------------------
@@ -125,7 +143,7 @@ public:
         return iequals(local_it->get<std::string>(), remote_it->get<std::string>());
     }
 
-    tianli::FileDownloaderAsync downloader{ 32 };
+    tianli::FileDownloaderAsync downloader;
     std::string host;
     fs::path local_path;
     fs::path dependents_json_path;
@@ -169,7 +187,7 @@ bool GIMapDownloader::setLocalPath(const fs::path & path)
 }
 
 //-------------------------------------------------------------------------
-// setHost —— 连通性检查（HEAD 请求），不做实质性下载
+// setHost
 //-------------------------------------------------------------------------
 bool GIMapDownloader::setHost(const std::string& host)
 {
@@ -178,21 +196,6 @@ bool GIMapDownloader::setHost(const std::string& host)
     while (!base_host.empty() && base_host.back() == '/')
         base_host.pop_back();
 
-    // 用 GET 实际下载 dependents.json.md5（极小文件）来验证连通性，
-    // 避免 HEAD 请求被 CDN/对象存储拦截返回 403
-    {
-        fs::path tmp_md5 = fs::temp_directory_path() / "gimap_host_check.md5";
-        tianli::FileDownloader dl(tmp_md5, base_host + "/dependents.json.md5");
-        if (!dl.download()) {
-            std::string err_msg = "无法连接到服务器: [" +
-                                  std::to_string(dl.getLastErrorCode()) + "] " +
-                                  dl.getLastErrorMsg();
-            CVAT_PUSH_ERR(7001, err_msg);
-            throw network_error(err_msg);
-        }
-        std::error_code ec;
-        fs::remove(tmp_md5, ec);
-    }
 
     pImpl->host = base_host;
     return true;
@@ -211,48 +214,74 @@ bool GIMapDownloader::download()
             local_md5 = calcFileMD5(local_json);
 
         fs::path tmp_md5 = fs::temp_directory_path() / "gimap_remote_deps.md5";
-        try
+        std::string remote_md5;
+        std::string md5_dl_error;
+        // 最多尝试 4 次 = 首次 + 3 次重试
+        for (int attempt = 0; attempt < 4; attempt++)
         {
-            tianli::FileDownloader dl(tmp_md5, pImpl->host + "/dependents.json.md5");
-            if (dl.download())
+            if (attempt > 0)
             {
-                std::ifstream ifs(tmp_md5);
-                std::string remote_md5;
-                if (ifs.is_open())
-                {
-                    ifs >> remote_md5;
-                    // 移除首尾空白
-                    remote_md5.erase(0, remote_md5.find_first_not_of(" \t\r\n"));
-                    remote_md5.erase(remote_md5.find_last_not_of(" \t\r\n") + 1);
-                }
-                ifs.close();
-                fs::remove(tmp_md5);
+                std::error_code ec_retry;
+                fs::remove(tmp_md5, ec_retry);
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+            }
 
-                // 保存远程 MD5 用于后续对 dependents.json 的校验
-                if (!remote_md5.empty())
+            try
+            {
+                tianli::FileDownloader dl(tmp_md5, pImpl->host + "/dependents.json.md5");
+                if (dl.download())
                 {
+                    std::ifstream ifs(tmp_md5);
+                    remote_md5.clear();
+                    if (ifs.is_open())
+                    {
+                        ifs >> remote_md5;
+                        // 移除首尾空白
+                        remote_md5.erase(0, remote_md5.find_first_not_of(" \t\r\n"));
+                        remote_md5.erase(remote_md5.find_last_not_of(" \t\r\n") + 1);
+                    }
+                    ifs.close();
+
+                    // 前置校验：MD5 必须是 32 位十六进制，防止服务器返回 200
+                    // 但内容为错误页/报错信息，避免垃圾值污染后续校验
+                    if (!isValidMD5Hex(remote_md5))
+                    {
+                        md5_dl_error = "远程 dependents.json.md5 内容格式无效（期望 32 位十六进制，实际 \"" + remote_md5 + "\"），疑似服务器返回了错误页";
+                        remote_md5.clear(); // 丢弃无效值，不覆盖 remote_deps_md5
+                        std::cout << "  [dependents.json.md5] invalid format: " << md5_dl_error << std::endl;
+                        continue; // 视为本次尝试失败，进入重试
+                    }
+
+                    // 保存远程 MD5 用于后续对 dependents.json 的校验
                     pImpl->remote_deps_md5 = remote_md5;
-                }
 
-                if (!local_md5.empty() && !remote_md5.empty() &&
-                    _stricmp(local_md5.c_str(), remote_md5.c_str()) == 0)
+                    if (!local_md5.empty() &&
+                        _stricmp(local_md5.c_str(), remote_md5.c_str()) == 0)
+                    {
+                        std::string redirect = dl.getLastRedirectUrl();
+                        if (!redirect.empty())
+                            std::cout << "  [dependents.json.md5] last redirect: " << redirect << std::endl;
+                        // 摘要一致 → 无需任何下载和解析
+                        std::error_code ec_clean;
+                        fs::remove(tmp_md5, ec_clean);
+                        return true;
+                    }
+
+                    // 下载成功（摘要不一致或本地无缓存）→ 无需继续重试
+                    break;
+                }
+                else
                 {
-                    std::string redirect = dl.getLastRedirectUrl();
-                    if (!redirect.empty())
-                        std::cout << "  [dependents.json.md5] last redirect: " << redirect << std::endl;
-                    // 摘要一致 → 无需任何下载和解析
-                    return true;
+                    md5_dl_error = "[" + std::to_string(dl.getLastErrorCode()) + "] " +
+                                    dl.getLastErrorMsg();
+                    std::cout << "  [dependents.json.md5] download failed: " << md5_dl_error << std::endl;
                 }
             }
-            else
+            catch (const std::exception& e)
             {
-                std::cout << "  [dependents.json.md5] download failed: "
-                    << dl.getLastErrorMsg() << std::endl;
+                md5_dl_error = e.what();
+                std::cout << "  [dependents.json.md5] exception: " << e.what() << std::endl;
             }
-        }
-        catch (const std::exception& e)
-        {
-            std::cout << "  [dependents.json.md5] exception: " << e.what() << std::endl;
         }
         std::error_code ec;
         fs::remove(tmp_md5, ec);

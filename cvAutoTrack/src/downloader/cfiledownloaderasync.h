@@ -36,6 +36,7 @@ namespace tianli {
             task->filePath = filePath;
             task->url = url;
             task->md5 = md5;
+            task->attempts = 0;
 
             {
                 std::lock_guard<std::mutex> lock(m_tasks_mutex);
@@ -49,6 +50,15 @@ namespace tianli {
             m_queue_cond.notify_one();
             return task->id;
         }
+
+        // 设置每个任务的最大自动重试次数（默认 3），需在 addTask 之前调用。
+        // 任务失败后由下载器内部自动重新入队重试，无需调用方外置轮询重试；
+        // 每次重试 FileDownloader 都会附加新的 sid，自动避让故障节点，因此重试之间无需额外等待。
+        void setRetryCount(int maxRetry) {
+            m_max_retry = maxRetry < 0 ? 0 : maxRetry;
+        }
+
+        int getRetryCount() const { return m_max_retry; }
 
         void wait() {
             std::unique_lock<std::mutex> lock(m_queue_mutex);
@@ -104,6 +114,7 @@ namespace tianli {
                     if (task->completed && !task->success) {
                         task->completed = false;
                         task->success = false;
+                        task->attempts = 0; // 手动重试视为全新一轮，内部自动重试再次生效
                         failedTasks.push_back(task);
                     }
                 }
@@ -128,6 +139,7 @@ namespace tianli {
             std::atomic<bool> success{ false };
             int errorCode{ 0 };
             std::string errorMsg;
+            int attempts{ 0 }; // 已尝试次数（含首次），仅由持有该任务的 worker 线程修改
         };
 
         // 线程池工作函数
@@ -175,6 +187,19 @@ namespace tianli {
                     task->errorCode = -1;
                     task->errorMsg = "Unknown error occurred during download";
                 }
+                // 失败且未超过最大重试次数 → 自动重新入队，等待下一轮调度
+                if (!task->success && task->attempts < m_max_retry)
+                {
+                    task->attempts++;
+                    {
+                        std::lock_guard<std::mutex> lock(m_queue_mutex);
+                        m_task_queue.push(task);
+                        m_active_tasks--;
+                    }
+                    m_queue_cond.notify_one();
+                    continue;
+                }
+
                 task->completed = true;
 
                 // 原子操作不需要锁
@@ -205,6 +230,9 @@ namespace tianli {
 
         // 任务ID计数器
         std::atomic<size_t> m_next_task_id{ 0 };
+
+        // 每个任务的最大自动重试次数
+        std::atomic<int> m_max_retry{ 3 };
 
         // 活动任务计数器
         std::atomic<int> m_active_tasks{ 0 };

@@ -19,7 +19,7 @@ public:
 	/**
 	 * @brief 设置下载服务器地址
 	 * @param host 下载服务器地址
-	 * @return 成功返回true，失败返回false
+	 * @return 目前仅返回true
 	 */
 	bool setHost(const std::string& host);
 
