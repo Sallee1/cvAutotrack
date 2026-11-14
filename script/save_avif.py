@@ -1,3 +1,6 @@
+# LEGACY: 热更新资源发布已统一到
+# cvAutoTrack.CacheGenerator.v3/tools/build_release.py。
+# 该脚本保留仅作参考；它不会删除 PNG、不会改写 metadata 后缀，也不再被流程使用。
 from pathlib import Path
 from PIL import Image
 import numpy as np

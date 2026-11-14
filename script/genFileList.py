@@ -1,3 +1,6 @@
+# LEGACY: 热更新资源发布已统一到
+# cvAutoTrack.CacheGenerator.v3/tools/build_release.py。
+# 该脚本保留仅作参考；新流程会在生成 dependents.json 的同时完成资源转换与版本管理。
 import os
 import hashlib
 import json
