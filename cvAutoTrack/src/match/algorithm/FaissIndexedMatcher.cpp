@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "FaissIndexedMatcher.h"
+#include "utils/utils.userenv.h"
 
 #include <faiss/IndexBinaryFlat.h>
 #include <faiss/IndexBinaryIVF.h>
@@ -7,7 +8,43 @@
 #include <faiss/IndexBinaryHash.h>
 #include <faiss/index_io.h>
 
+#include <omp.h>
+#include <utility>
+#include <vector>
+
 // ===== FaissIndexedMatcher =====
+
+namespace {
+	/// faiss 的 IndexBinaryHNSW::search 内部用 OpenMP 对查询做并行（默认全核）。
+	/// 这里在单次搜索期间临时压低线程数，析构时恢复，避免影响进程内其它 OpenMP 使用者。
+	class ScopedOmpThreadCap
+	{
+	public:
+		explicit ScopedOmpThreadCap(int cap)
+			: m_prev(omp_get_max_threads())
+		{
+			if (cap > 0 && cap < m_prev)
+				omp_set_num_threads(cap);
+		}
+
+		~ScopedOmpThreadCap()
+		{
+			omp_set_num_threads(m_prev);
+		}
+
+		ScopedOmpThreadCap(const ScopedOmpThreadCap&) = delete;
+		ScopedOmpThreadCap& operator=(const ScopedOmpThreadCap&) = delete;
+
+	private:
+		int m_prev;
+	};
+}
+
+FaissIndexedMatcher::FaissIndexedMatcher(FactoryFunc factory)
+	: m_factory(std::move(factory))
+	, m_max_search_threads(TianLi::Utils::UserEnv::get_default_search_thread_limit())
+{
+}
 
 FaissIndexedMatcher::~FaissIndexedMatcher()
 {
@@ -91,6 +128,8 @@ std::vector<std::vector<cv::DMatch>> FaissIndexedMatcher::knnmatch(const cv::Mat
 	std::vector<faiss::idx_t> indices(nq * k);
 	std::vector<int32_t> distances(nq * k);
 
+	// 全局匹配是兜底路径，限制 OpenMP 线程数，避免搜索瞬间占满 CPU 造成游戏卡顿。
+	ScopedOmpThreadCap thread_cap(m_max_search_threads);
 	m_index->search(nq, q, k, distances.data(), indices.data());
 
 	result.resize(nq);

@@ -6,6 +6,17 @@
 #include "resources/KeypointsCache.h"
 #include "utils/Utils.h"
 
+namespace {
+	/// 全局匹配失败退避：连续失败 <3 次不退避；之后每多失败 3 次加 100ms，最多 500ms。
+	int global_fail_backoff_ms(int fail_streak)
+	{
+		if (fail_streak < 3)
+			return 0;
+		const int steps = (fail_streak - 3) / 3 + 1;
+		return std::min(steps * 100, 500);
+	}
+}
+
 void Tracking::setMap(cv::Mat gi_map)
 {
 	m_mapMat = gi_map;
@@ -123,12 +134,24 @@ void Tracking::match()
 				m_pos = m_last_pos;
 				m_is_success_match = false;
 				m_isMatchAllMap = true;
+
 #ifdef _CVAT_DEBUG_LOG
-                printf("[DEBUG] 全局匹配失败\n");
+				printf("[DEBUG] 全局匹配失败\n");
 #endif
+				// 连续全局失败退避，避免高频重试持续抢占 CPU
+				++m_global_fail_streak;
+				const int backoff_ms = global_fail_backoff_ms(m_global_fail_streak);
+				if (backoff_ms > 0)
+				{
+#ifdef _CVAT_DEBUG_LOG
+					printf("[DEBUG] 全局匹配连续失败 %d 次，退避 %d ms\n", m_global_fail_streak, backoff_ms);
+#endif
+					::Sleep(static_cast<DWORD>(backoff_ms));
+				}
 				break;
 			}
 
+			m_global_fail_streak = 0;
 			m_last_pos = m_pos;
 			m_isMatchAllMap = false;
 			m_is_success_match = true;
@@ -151,6 +174,7 @@ void Tracking::match()
 
 		if (!continuity_failed)
 		{
+			m_global_fail_streak = 0;
 			m_last_pos = m_pos;
 			m_isMatchAllMap = false;
 			m_is_success_match = true;

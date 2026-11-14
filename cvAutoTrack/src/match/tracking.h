@@ -114,4 +114,6 @@ private:
 	//全图匹配
 	//cv::Point2d match_all_map(bool& calc_is_faile,double& stdev, double minimap_scale_param = 1.0);
 	bool m_isMatchAllMap = true;
+	// 全局匹配连续失败次数（成功后清零），用于失败退避
+	int m_global_fail_streak = 0;
 };

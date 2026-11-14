@@ -19,8 +19,7 @@ public:
 	using FactoryFunc = std::function<std::unique_ptr<faiss::IndexBinary>(int d, int nb)>;
 	/// @param factory 索引工厂: (int d, int nb) → faiss::IndexBinary*
 	///               nb 为训练向量数，工厂可用 nb 自动推算适合的参数。
-	explicit FaissIndexedMatcher(FactoryFunc factory)
-		: m_factory(std::move(factory)) {}
+	explicit FaissIndexedMatcher(FactoryFunc factory);
 	~FaissIndexedMatcher() override;
 
 	void build(const cv::Mat& train_descriptors) override;
@@ -30,10 +29,17 @@ public:
 	std::vector<cv::DMatch> match(const cv::Mat& query_descriptors) override;
 	bool empty() const override;
 
+	/// 单次搜索允许使用的最大线程数（faiss 的 HNSW::search 内部用 OpenMP 并行查询）。
+	/// <= 0 表示不限制。默认值 = P 核数的一半，且限制在 [1, 4]。
+	/// 全局匹配是兜底路径，限核可避免搜索瞬间占满 CPU 与游戏抢核造成卡顿。
+	void set_max_search_threads(int n) { m_max_search_threads = n; }
+	int max_search_threads() const { return m_max_search_threads; }
+
 private:
 	std::unique_ptr<faiss::IndexBinary> m_index = nullptr;
 	cv::Mat m_train_descriptors;
 	FactoryFunc m_factory;
+	int m_max_search_threads;
 };
 
 /// 预定义 Faiss 索引工厂

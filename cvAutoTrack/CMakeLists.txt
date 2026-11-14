@@ -42,6 +42,7 @@ set(CVAT_SOURCES
 
     src/utils/log/cvat_logger.cpp
     src/utils/utils.progress.cpp
+    src/utils/utils.userenv.cpp
     src/utils/Utils.cpp
 
 )
@@ -105,6 +106,7 @@ set(CVAT_HEADERS
 
     src/utils/Utils.h
     src/utils/utils.progress.h
+    src/utils/utils.userenv.h
     src/utils/log/cvat_logger.h
 )
 
