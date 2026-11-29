@@ -37,12 +37,12 @@ if(NOT TARGET OpenSSL::SSL)
 endif()
 
 # cURL 导入目标
-set(CURL_LABRARY "C:/Packages/curl-static" CACHE PATH "cURL 根目录")
+set(CURL_LIBRARY "C:/Packages/curl-static" CACHE PATH "cURL 根目录")
 if(NOT TARGET CURL::libcurl)
   add_library(CURL::libcurl STATIC IMPORTED)
   set_target_properties(CURL::libcurl PROPERTIES
-    IMPORTED_LOCATION "${CURL_LABRARY}/lib/libcurl.lib"
-    INTERFACE_INCLUDE_DIRECTORIES "${CURL_LABRARY}/include"
+    IMPORTED_LOCATION "${CURL_LIBRARY}/lib/libcurl.lib"
+    INTERFACE_INCLUDE_DIRECTORIES "${CURL_LIBRARY}/include"
     INTERFACE_LINK_LIBRARIES
       "ws2_32.lib;iphlpapi.lib;bcrypt.lib;advapi32.lib;crypt32.lib"
   )
