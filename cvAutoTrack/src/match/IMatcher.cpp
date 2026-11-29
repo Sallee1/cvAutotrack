@@ -179,6 +179,18 @@ bool IMatcher::save_index(const fs::path& path)
 	return m_indexed_matcher->save(path);
 }
 
+bool IMatcher::save_index_bytes(std::vector<uint8_t>& out)
+{
+	if (!m_indexed_matcher) return false;
+	return m_indexed_matcher->serialize_to_memory(out);
+}
+
+bool IMatcher::try_load_index_bytes(const std::vector<uint8_t>& bytes, const cv::Mat& train_descriptors)
+{
+	if (!m_indexed_matcher) return false;
+	return m_indexed_matcher->try_load_from_memory(bytes, train_descriptors);
+}
+
 std::vector<std::vector<cv::DMatch>> IMatcher::indexed_knnmatch(const cv::Mat& query_descriptors, int k)
 {
 	if (!m_indexed_matcher) return {};

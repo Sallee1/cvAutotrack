@@ -10,6 +10,15 @@ find_package(OpenCV REQUIRED)
 set(faiss_DIR "C:/Packages/faiss/share/faiss")
 find_package(faiss REQUIRED)
 
+# zstd（静态库，/MT 编译，见 C:/Packages/zstd/lib/zstd_static.lib）
+set(ZSTD_ROOT "C:/Packages/zstd" CACHE PATH "zstd 根目录")
+if(NOT TARGET zstd::libzstd_static)
+  add_library(zstd::libzstd_static STATIC IMPORTED)
+  set_target_properties(zstd::libzstd_static PROPERTIES
+    IMPORTED_LOCATION "${ZSTD_ROOT}/lib/zstd_static.lib"
+    INTERFACE_INCLUDE_DIRECTORIES "${ZSTD_ROOT}/include")
+endif()
+
 # OpenSSL 导入目标
 set(OPENSSL_LIBRARY "C:/Packages/openssl-static" CACHE PATH "OpenSSL 根目录")
 if(NOT TARGET OpenSSL::Crypto)

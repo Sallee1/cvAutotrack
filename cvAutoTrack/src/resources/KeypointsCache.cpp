@@ -1,5 +1,6 @@
 #include <pch.h>
 #include "KeypointsCache.h"
+#include "CacheCodec.h"
 #include <fstream>
 #include <filesystem>
 #include <algorithm>
@@ -12,6 +13,45 @@
 #include "resources/map_mapper_config.h"
 #include "utils/utils.progress.h"
 #include "match/IMatcher.h"
+
+namespace
+{
+	TianLi::CacheCodec::CompactCacheData to_compact_cache(const MapKeypointCache& cache)
+	{
+		TianLi::CacheCodec::CompactCacheData d;
+		d.build_time = cache.bulid_time;
+		d.build_version = cache.bulid_version;
+		d.build_version_end = cache.bulid_version_end;
+		d.keypoints = cache.keypoints;
+		d.descriptors = cache.descriptors;
+		d.map_size = cache.map_size;
+		d.map_origin = cache.map_origin;
+		d.lsh_cell = cache.lsh_cell;
+		d.lsh_grid_dims = cache.lsh_grid_dims;
+		d.lsh_cell_offsets = cache.lsh_cell_offsets;
+		d.lsh_kp_indices = cache.lsh_kp_indices;
+		d.block_rects = cache.block_rects;
+		d.block_offsets = cache.block_offsets;
+		return d;
+	}
+
+	void from_compact_cache(TianLi::CacheCodec::CompactCacheData& d, MapKeypointCache& cache)
+	{
+		cache.bulid_time = std::move(d.build_time);
+		cache.bulid_version = std::move(d.build_version);
+		cache.bulid_version_end = std::move(d.build_version_end);
+		cache.keypoints = std::move(d.keypoints);
+		cache.descriptors = std::move(d.descriptors);
+		cache.map_size = d.map_size;
+		cache.map_origin = d.map_origin;
+		cache.lsh_cell = d.lsh_cell;
+		cache.lsh_grid_dims = d.lsh_grid_dims;
+		cache.lsh_cell_offsets = std::move(d.lsh_cell_offsets);
+		cache.lsh_kp_indices = std::move(d.lsh_kp_indices);
+		cache.block_rects = std::move(d.block_rects);
+		cache.block_offsets = std::move(d.block_offsets);
+	}
+}
 
 bool MapKeypointCache::serialize(const fs::path& outFileName)
 {
@@ -481,30 +521,98 @@ bool save_map_keypoint_cache(const std::shared_ptr<IMatcher>& matcher, MapKeypoi
 	cache.block_rects = block_rects;
 	cache.block_offsets = block_offsets;
 
-	std::filesystem::remove(Resources::getInstance().CachePath.cvAutoTrack_Cache);
-    cache.serialize(Resources::getInstance().CachePath.cvAutoTrack_Cache);
+	// 构建索引（内存中），随后与 keypoints/描述子一起打包成单文件压缩缓存
+	matcher->cache_train_descriptors(cache.descriptors);
 
-	// 构建并缓存索引到独立文件
+	std::vector<uint8_t> faiss_bytes;
+	auto& cachePath = Resources::getInstance().CachePath;
+	if (matcher->save_index_bytes(faiss_bytes))
+	{
+		auto compact = to_compact_cache(cache);
+		if (TianLi::CacheCodec::save(cachePath.cvAutoTrack_Cache_zstd, compact, faiss_bytes))
+		{
+			// 新格式写入成功，删除旧格式避免双份占用
+			std::error_code ec;
+			fs::remove(cachePath.cvAutoTrack_Cache, ec);
+			fs::remove(cachePath.cvAutoTrack_Cache_faiss, ec);
+			return true;
+		}
+	}
+
+	// 兜底：压缩缓存写入失败时回退到旧格式，保证功能不退化
 	std::error_code ec;
-	fs::remove(Resources::getInstance().CachePath.cvAutoTrack_Cache_faiss, ec);
-    matcher->cache_train_descriptors(cache.descriptors);
-    matcher->save_index(Resources::getInstance().CachePath.cvAutoTrack_Cache_faiss);
+	fs::remove(cachePath.cvAutoTrack_Cache, ec);
+	fs::remove(cachePath.cvAutoTrack_Cache_faiss, ec);
+	cache.serialize(cachePath.cvAutoTrack_Cache);
+	matcher->save_index(cachePath.cvAutoTrack_Cache_faiss);
 
-    return true;
+	return true;
 }
 
-bool load_map_keypoint_cache(MapKeypointCache& cache)
+bool load_map_keypoint_cache(MapKeypointCache& cache, std::vector<uint8_t>& faiss_bytes)
 {
-    if (std::filesystem::exists(Resources::getInstance().CachePath.cvAutoTrack_Cache) == false)
+    faiss_bytes.clear();
+
+    auto& cachePath = Resources::getInstance().CachePath;
+    auto& mapper = TianLi::MapMapperManager::getInstance();
+    const std::string expected_version =
+        TianLi::Version::build_version + "#L" + mapper.getLayerVersion()
+        + "#G" + mapper.getGameVersion() + "@" + mapper.getUpdateTime();
+
+    // ---- 新格式：单文件压缩缓存（xml 数据 + faiss 索引） ----
+    if (fs::exists(cachePath.cvAutoTrack_Cache_zstd))
+    {
+        // 先只读元数据做版本校验，避免无谓解压
+        TianLi::CacheCodec::CompactCacheData probe;
+        if (!TianLi::CacheCodec::load(cachePath.cvAutoTrack_Cache_zstd, probe, faiss_bytes, true))
+        {
+            // 文件损坏，删除后重新生成
+            std::error_code ec;
+            fs::remove(cachePath.cvAutoTrack_Cache_zstd, ec);
+            return false;
+        }
+        if (probe.build_version != expected_version)
+        {
+            // 版本变更，缓存已过期；保留文件作为回退，不删除
+            return false;
+        }
+
+        TianLi::CacheCodec::CompactCacheData data;
+        std::vector<uint8_t> idx;
+        if (!TianLi::CacheCodec::load(cachePath.cvAutoTrack_Cache_zstd, data, idx, false))
+        {
+            std::error_code ec;
+            fs::remove(cachePath.cvAutoTrack_Cache_zstd, ec);
+            return false;
+        }
+        if (data.build_version != data.build_version_end)    // 写入不完整
+        {
+            // 保留文件作为回退
+            return false;
+        }
+
+        from_compact_cache(data, cache);
+        faiss_bytes = std::move(idx);
+
+        // 新格式已完整加载：清理旧版 xml/faiss，避免旧文件长期占用磁盘
+        {
+            std::error_code ec;
+            fs::remove(cachePath.cvAutoTrack_Cache, ec);
+            fs::remove(cachePath.cvAutoTrack_Cache_faiss, ec);
+        }
+        return true;
+    }
+
+    // ---- 旧格式兼容：cvAutoTrack_Cache.xml + cvAutoTrack_Cache.faiss ----
+    if (std::filesystem::exists(cachePath.cvAutoTrack_Cache) == false)
     {
         return false;
     }
 
     // bulid_version 包含 "#" + layer_version，反序列化后直接比较即可
-    if (cache.deSerialize(Resources::getInstance().CachePath.cvAutoTrack_Cache, true))
+    if (cache.deSerialize(cachePath.cvAutoTrack_Cache, true))
     {
-        auto& mapper = TianLi::MapMapperManager::getInstance();
-        if (cache.bulid_version != TianLi::Version::build_version + "#L" + mapper.getLayerVersion() + "#G" + mapper.getGameVersion() + "@" + mapper.getUpdateTime())
+        if (cache.bulid_version != expected_version)
         {
             // 版本变更，缓存已过期；但保留文件作为回退，不删除
             return false;
@@ -514,16 +622,16 @@ bool load_map_keypoint_cache(MapKeypointCache& cache)
     {
         // 反序列化失败，缓存文件损坏，删除后重新生成
         std::error_code ec;
-        fs::remove(Resources::getInstance().CachePath.cvAutoTrack_Cache, ec);
-        fs::remove(Resources::getInstance().CachePath.cvAutoTrack_Cache_faiss, ec);
+        fs::remove(cachePath.cvAutoTrack_Cache, ec);
+        fs::remove(cachePath.cvAutoTrack_Cache_faiss, ec);
         return false;
     }
 
-    if (!cache.deSerialize(Resources::getInstance().CachePath.cvAutoTrack_Cache))
+    if (!cache.deSerialize(cachePath.cvAutoTrack_Cache))
     {
         std::error_code ec;
-        fs::remove(Resources::getInstance().CachePath.cvAutoTrack_Cache, ec);
-        fs::remove(Resources::getInstance().CachePath.cvAutoTrack_Cache_faiss, ec);
+        fs::remove(cachePath.cvAutoTrack_Cache, ec);
+        fs::remove(cachePath.cvAutoTrack_Cache_faiss, ec);
         return false;
     }
 
@@ -532,9 +640,6 @@ bool load_map_keypoint_cache(MapKeypointCache& cache)
         // 保留文件作为回退
         return false;
     }
-
-    // bulid_version 已包含 DLL版本 + layer_version + update_time
-    // 反序列化后直接比较即可自动捕捉版本变更
 
     return true;
 }
@@ -545,10 +650,21 @@ MapKeypointCache get_map_keypoint(const std::shared_ptr<IMatcher>& matcher)
     auto& cache_path = Resources::getInstance().CachePath;
 
     // Stage 1: 尝试加载现有缓存（含版本校验）
-    if (load_map_keypoint_cache(cache))
+    std::vector<uint8_t> faiss_bytes;
+    if (load_map_keypoint_cache(cache, faiss_bytes))
     {
-        // 同步加载索引 — 优先从磁盘加载，失败则现场构建
-        if (!matcher->try_load_index(cache_path.cvAutoTrack_Cache_faiss, cache.descriptors))
+        // 同步加载索引 — 新格式从内存重建，旧格式从磁盘加载；失败则现场构建
+        bool index_loaded = false;
+        if (!faiss_bytes.empty())
+        {
+            index_loaded = matcher->try_load_index_bytes(faiss_bytes, cache.descriptors);
+            std::vector<uint8_t>().swap(faiss_bytes);   // 尽快释放重建缓冲
+        }
+        else
+        {
+            index_loaded = matcher->try_load_index(cache_path.cvAutoTrack_Cache_faiss, cache.descriptors);
+        }
+        if (!index_loaded)
         {
             matcher->cache_train_descriptors(cache.descriptors);
         }
@@ -563,14 +679,32 @@ MapKeypointCache get_map_keypoint(const std::shared_ptr<IMatcher>& matcher)
         return cache;
     }
 
-    // Stage 3: 生成失败（如瓦片下载未完成），回退到旧缓存
-    // 直接反序列化，不经过版本校验
+    // Stage 3: 生成失败（如瓦片下载未完成），回退到已有缓存（不经过版本校验）
     cache = {};
-    cache.deSerialize(cache_path.cvAutoTrack_Cache);
-    // 回退模式下只尝试从磁盘加载，不重建（避免耗时）
-    if (!cache.keypoints.empty())
+    if (fs::exists(cache_path.cvAutoTrack_Cache))
     {
-        matcher->try_load_index(cache_path.cvAutoTrack_Cache_faiss, cache.descriptors);
+        // 旧格式回退：直接反序列化
+        cache.deSerialize(cache_path.cvAutoTrack_Cache);
+        // 回退模式下只尝试从磁盘加载，不重建（避免耗时）
+        if (!cache.keypoints.empty())
+        {
+            matcher->try_load_index(cache_path.cvAutoTrack_Cache_faiss, cache.descriptors);
+        }
+    }
+    else if (fs::exists(cache_path.cvAutoTrack_Cache_zstd))
+    {
+        // 新格式回退：版本不匹配也尝试使用，保持与原旧格式回退行为一致
+        TianLi::CacheCodec::CompactCacheData data;
+        std::vector<uint8_t> idx;
+        if (TianLi::CacheCodec::load(cache_path.cvAutoTrack_Cache_zstd, data, idx, false))
+        {
+            from_compact_cache(data, cache);
+            if (!idx.empty())
+            {
+                matcher->try_load_index_bytes(idx, cache.descriptors);
+                std::vector<uint8_t>().swap(idx);   // 索引读取完成后立即释放重建缓冲
+            }
+        }
     }
     return cache;
 }

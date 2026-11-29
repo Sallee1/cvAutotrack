@@ -7,14 +7,35 @@
 #include <faiss/IndexBinaryHNSW.h>
 #include <faiss/IndexBinaryHash.h>
 #include <faiss/index_io.h>
+#include <faiss/impl/io.h>
 
 #include <omp.h>
+#include <cstring>
 #include <utility>
 #include <vector>
 
 // ===== FaissIndexedMatcher =====
 
 namespace {
+	/// 零拷贝内存读取器：避免 VectorIOReader 复制整份 240MB 索引字节
+	struct MemoryIOReader : faiss::IOReader
+	{
+		const uint8_t* ptr = nullptr;
+		size_t size = 0;
+		size_t off = 0;
+
+		size_t operator()(void* dst, size_t sz, size_t nitems) override
+		{
+			if (sz == 0) return 0;
+			const size_t bytes = sz * nitems;
+			const size_t remain = (off <= size) ? (size - off) : 0;
+			const size_t take = bytes < remain ? bytes : remain;
+			if (take) std::memcpy(dst, ptr + off, take);
+			off += take;
+			return take / sz;
+		}
+	};
+
 	/// faiss 的 IndexBinaryHNSW::search 内部用 OpenMP 对查询做并行（默认全核）。
 	/// 这里在单次搜索期间临时压低线程数，析构时恢复，避免影响进程内其它 OpenMP 使用者。
 	class ScopedOmpThreadCap
@@ -107,6 +128,38 @@ bool FaissIndexedMatcher::save(const fs::path& path)
 	try {
 		faiss::write_index_binary(m_index.get(), path.u8string().c_str());
 		return true;
+	} catch (...) {}
+	return false;
+}
+
+bool FaissIndexedMatcher::serialize_to_memory(std::vector<uint8_t>& out)
+{
+	out.clear();
+	if (!m_index) return false;
+	try {
+		faiss::VectorIOWriter writer;
+		faiss::write_index_binary(m_index.get(), &writer);
+		out = std::move(writer.data);
+		return true;
+	} catch (...) {}
+	return false;
+}
+
+bool FaissIndexedMatcher::try_load_from_memory(const std::vector<uint8_t>& data, const cv::Mat& train_descriptors)
+{
+	if (data.empty() || train_descriptors.empty()) return false;
+	if (cache_hit(m_index, m_train_descriptors, train_descriptors)) return true;
+
+	try {
+		MemoryIOReader reader;
+		reader.ptr = data.data();
+		reader.size = data.size();
+		auto idx = std::unique_ptr<faiss::IndexBinary>(faiss::read_index_binary(&reader));
+		if (idx) {
+			m_index = std::move(idx);
+			m_train_descriptors = train_descriptors;
+			return true;
+		}
 	} catch (...) {}
 	return false;
 }

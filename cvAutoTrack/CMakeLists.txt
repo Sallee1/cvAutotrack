@@ -37,6 +37,7 @@ set(CVAT_SOURCES
     src/resources/gimap_downloader.cpp
     src/resources/import/resources.import.cpp
     src/resources/KeypointsCache.cpp
+    src/resources/CacheCodec.cpp
     src/resources/Resources.cpp
     src/resources/resources.load.cpp
 
@@ -97,6 +98,7 @@ set(CVAT_HEADERS
     src/match/LinearSolve.h
 
     src/resources/KeypointsCache.h
+    src/resources/CacheCodec.h
     src/resources/Resources.h
     src/resources/gimap_downloader.h
     src/resources/map_mapper_config.h
@@ -149,7 +151,10 @@ target_link_libraries(cvAutoTrack PRIVATE
 
     # faiss
     faiss
-    
+
+    # zstd（单文件缓存压缩）
+    zstd::libzstd_static
+
     # 网络
     CURL::libcurl  OpenSSL::SSL
 

@@ -25,6 +25,8 @@ public:
 	void build(const cv::Mat& train_descriptors) override;
 	bool try_load(const fs::path& path, const cv::Mat& train_descriptors) override;
 	bool save(const fs::path& path) override;
+	bool serialize_to_memory(std::vector<uint8_t>& out) override;
+	bool try_load_from_memory(const std::vector<uint8_t>& data, const cv::Mat& train_descriptors) override;
 	std::vector<std::vector<cv::DMatch>> knnmatch(const cv::Mat& query_descriptors, int k = 2) override;
 	std::vector<cv::DMatch> match(const cv::Mat& query_descriptors) override;
 	bool empty() const override;

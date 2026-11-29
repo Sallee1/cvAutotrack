@@ -59,3 +59,9 @@ include(cmake/third_party.cmake)
 
 add_subdirectory(cvAutoTrack)
 add_subdirectory(impl/Cpp/TEST_cvAutoTrack_Cpp)
+
+# CacheCodec 独立验证程序（默认关闭；用于对现有缓存做无损往返验证/计时）
+option(CVAT_BUILD_CACHE_CODEC_TEST "构建 CacheCodec 验证程序" OFF)
+if(CVAT_BUILD_CACHE_CODEC_TEST)
+    add_subdirectory(impl/Cpp/TEST_CacheCodec)
+endif()

@@ -31,10 +31,12 @@ public:
         const fs::path cvAutoTrack_Cache = "cvAutoTrack_Cache.debug.xml";
         const fs::path cvAutoTrack_Cache_flann = "cvAutoTrack_Cache.debug.flann";
         const fs::path cvAutoTrack_Cache_faiss = "cvAutoTrack_Cache.debug.faiss";
+        const fs::path cvAutoTrack_Cache_zstd = "cvAutoTrack_Cache.debug.zstd";
 #else
         const fs::path cvAutoTrack_Cache = "cvAutoTrack_Cache.xml";
         const fs::path cvAutoTrack_Cache_flann = "cvAutoTrack_Cache.flann";
         const fs::path cvAutoTrack_Cache_faiss = "cvAutoTrack_Cache.faiss";
+        const fs::path cvAutoTrack_Cache_zstd = "cvAutoTrack_Cache.zstd";
 #endif
     } CachePath;
 

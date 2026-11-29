@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <filesystem>
 #include <vector>
 #include <memory>
@@ -69,6 +70,8 @@ public:
 	void cache_train_descriptors(const cv::Mat& train_descriptors);
 	bool try_load_index(const fs::path& path, const cv::Mat& train_descriptors);
 	bool save_index(const fs::path& path);
+	bool save_index_bytes(std::vector<uint8_t>& out);
+	bool try_load_index_bytes(const std::vector<uint8_t>& bytes, const cv::Mat& train_descriptors);
 
 	std::vector<std::vector<cv::DMatch>> indexed_knnmatch(const cv::Mat& query_descriptors, int k = 2);
 	std::vector<std::vector<cv::DMatch>> indexed_knnmatch(const KeyMatPoint& query, int k = 2);
