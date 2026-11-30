@@ -64,6 +64,8 @@ struct GenshinScreen
 
 	struct Imgs {
 		cv::Mat minimap_maybe;		// 左上 1/4 区域，8UC4（HDR 已提前 tone map）
+		cv::Mat minimap_maybe_hires;	// 高分辨率手柄模式：预缩放到缩放后区域120%的左上 1/4 区域（HDR 为 32F）；未触发时为空
+		float minimap_maybe_hires_scale = 1.0f;	// hires 相对于 minimap_maybe 的缩放比例（约1.2）
 		cv::Mat uid_maybe;		// 右下 UID 区域，8UC4
 	}imgs;
 	struct Rects {
@@ -111,6 +113,7 @@ struct GenshinMinimap
 	bool is_run_uninit_start = false;
 	bool is_cailb = false;
 	cv::Mat img_minimap;
+	bool is_hires_minimap = false;	// 本帧小地图是否由高分辨率缓存区域直接截取（标准键鼠尺寸）
 	cv::Rect rect_minimap;
 	cv::Mat img_minimap_padding;        //新增，用于匹配。部分匹配算法对边距要求严格
 	cv::Rect rect_minimap_padding;

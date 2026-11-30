@@ -299,6 +299,7 @@ namespace TianLi::Genshin {
 		{
 			// rect: 当 is_search_mode==false 时使用已标定的 minimap 矩形（目前 is_search_mode 始终为 true）
 			cv::Rect minimap_rect;
+			bool is_ctrl_mode = false;
 			if (genshin_screen.config.is_search_mode)
 			{
 				GenshinIconSight genshin_icon_sight;
@@ -329,6 +330,7 @@ namespace TianLi::Genshin {
 				{
 					return false;
 				}
+				is_ctrl_mode = genshin_icon_sight.is_ctrl_mode;
 				//2025-12-28: 旗子检查移动到了匹配图标步骤上，以排除假阳性结果
 				//旗子检查通过，有小地图，则给小地图相关参数赋值
 				cv::Rect rect_Icon_sight_screen = genshin_icon_sight.rect_Icon_sight + genshin_screen.rects.icon_sight_maybe.tl();
@@ -359,25 +361,63 @@ namespace TianLi::Genshin {
 			}
 			// center point
 			auto minimap_center = cv::Point(minimap_rect.x + (minimap_rect.width) / 2, minimap_rect.y + (minimap_rect.height) / 2);
-			out_genshin_minimap.img_minimap = genshin_screen.imgs.minimap_maybe(minimap_rect).clone();
+
+			// 手柄模式：若缓存了高分辨率区域（有效分辨率大于缩放后分辨率的120%），
+			// 该区域已预缩放为缩放后区域的120%，直接截取即为标准键鼠尺寸
+			bool is_hires_used = false;
+			if (is_ctrl_mode && !genshin_screen.imgs.minimap_maybe_hires.empty())
+			{
+				const cv::Mat& hires_maybe = genshin_screen.imgs.minimap_maybe_hires;
+				const float hires_scale = genshin_screen.imgs.minimap_maybe_hires_scale;
+
+				cv::Rect hires_rect(
+					cvRound(minimap_rect.x * hires_scale),
+					cvRound(minimap_rect.y * hires_scale),
+					cvRound(minimap_rect.width * hires_scale),
+					cvRound(minimap_rect.height * hires_scale));
+				hires_rect &= cv::Rect(0, 0, hires_maybe.cols, hires_maybe.rows);
+
+				if (hires_rect.width > 0 && hires_rect.height > 0)
+				{
+					// 缓存区域已按标准比例（120%）预缩放，直接截取即为标准键鼠尺寸，无需再次缩放
+					cv::Mat img_hires = hires_maybe(hires_rect).clone();
+					if (img_hires.depth() == CV_32F)
+					{
+						// HDR 路径：与缩放后区域使用同一白点做 tone map
+						img_hires = tone_map_hdr_to_sdr(img_hires, genshin_screen.hdr_cache.white_point);
+					}
+					out_genshin_minimap.img_minimap = img_hires;
+					is_hires_used = true;
+				}
+			}
+			if (!is_hires_used)
+			{
+				out_genshin_minimap.img_minimap = genshin_screen.imgs.minimap_maybe(minimap_rect).clone();
+			}
+			out_genshin_minimap.is_hires_minimap = is_hires_used;
+
 			out_genshin_minimap.minimap_diameter = std::min(out_genshin_minimap.img_minimap.rows, out_genshin_minimap.img_minimap.cols) * 0.95f;
 			paddingminimap(out_genshin_minimap.img_minimap, out_genshin_minimap.img_minimap_padding, static_cast<int>(out_genshin_minimap.img_minimap.rows * 0.05f), 32);
 
 			out_genshin_minimap.rect_minimap = minimap_rect;
 			out_genshin_minimap.point_minimap_center = minimap_center;
 
-			int Avatar_Rect_x = cvRound(minimap_rect.width * 0.4);
-			int Avatar_Rect_y = cvRound(minimap_rect.height * 0.4);
-			int Avatar_Rect_w = cvRound(minimap_rect.width * 0.2);
-			int Avatar_Rect_h = cvRound(minimap_rect.height * 0.2);
+			// 以实际输出的小地图尺寸计算内部区域（高分辨率手柄模式下输出为标准键鼠尺寸）
+			const int minimap_width = out_genshin_minimap.img_minimap.cols;
+			const int minimap_height = out_genshin_minimap.img_minimap.rows;
+
+			int Avatar_Rect_x = cvRound(minimap_width * 0.4);
+			int Avatar_Rect_y = cvRound(minimap_height * 0.4);
+			int Avatar_Rect_w = cvRound(minimap_width * 0.2);
+			int Avatar_Rect_h = cvRound(minimap_height * 0.2);
 
 			out_genshin_minimap.rect_avatar = cv::Rect(Avatar_Rect_x, Avatar_Rect_y, Avatar_Rect_w, Avatar_Rect_h);
 			out_genshin_minimap.img_avatar = out_genshin_minimap.img_minimap(out_genshin_minimap.rect_avatar);
 
-			int Viewer_Rect_x = cvRound(minimap_rect.width * 0.2);
-			int Viewer_Rect_y = cvRound(minimap_rect.height * 0.2);
-			int Viewer_Rect_w = cvRound(minimap_rect.width * 0.6);
-			int Viewer_Rect_h = cvRound(minimap_rect.height * 0.6);
+			int Viewer_Rect_x = cvRound(minimap_width * 0.2);
+			int Viewer_Rect_y = cvRound(minimap_height * 0.2);
+			int Viewer_Rect_w = cvRound(minimap_width * 0.6);
+			int Viewer_Rect_h = cvRound(minimap_height * 0.6);
 
 			out_genshin_minimap.rect_viewer = cv::Rect(Viewer_Rect_x, Viewer_Rect_y, Viewer_Rect_w, Viewer_Rect_h);
 			out_genshin_minimap.img_viewer = out_genshin_minimap.img_minimap(out_genshin_minimap.rect_viewer);

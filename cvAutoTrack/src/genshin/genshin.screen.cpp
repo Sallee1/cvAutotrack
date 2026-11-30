@@ -237,7 +237,37 @@ namespace TianLi::Genshin {
                 }
             }
             cv::resize(raw_frame, giFrame, clip_size);
-        }
+
+            // 高分辨率手柄小地图：有效分辨率大于缩放后分辨率的120%时（宽型高度>1296，高型宽度>2304），
+            // 单独缓存 minimap maybe 区域，并预先缩放到缩放后区域的120%，
+            // 供手柄专用UI截取小地图时直接得到标准键鼠尺寸
+            out_genshin_screen.imgs.minimap_maybe_hires.release();
+            out_genshin_screen.imgs.minimap_maybe_hires_scale = 1.0f;
+            const bool is_wide_screen = static_cast<float>(raw_frame.cols) / raw_frame.rows >= (16.0f / 9.0f);
+            const bool is_hires_resolution = is_wide_screen
+                ? raw_frame.rows * 5 > clip_size.height * 6
+                : raw_frame.cols * 5 > clip_size.width * 6;
+            if (is_hires_resolution)
+            {
+                const cv::Size2i effective_size = get_effective_size(raw_frame.cols, raw_frame.rows);
+                cv::Rect minimap_maybe_roi(0, 0, effective_size.width / 4, effective_size.height / 4);
+                if (minimap_maybe_roi.width > 0 && minimap_maybe_roi.height > 0)
+                {
+                    // 标准键鼠尺寸是手柄尺寸的120%，预缩放后手柄UI小地图截取即为标准尺寸
+                    const cv::Size2i scaled_effective_size = get_effective_size(clip_size.width, clip_size.height);
+                    const int scaled_maybe_width = scaled_effective_size.width / 4;
+                    const int scaled_maybe_height = scaled_effective_size.height / 4;
+                    const float hires_prescale = 1.0f / out_genshin_screen.config.controller_ui_scale;
+                    const cv::Size2i hires_size(
+                        cvRound(scaled_maybe_width * hires_prescale),
+                        cvRound(scaled_maybe_height * hires_prescale));
+
+                    cv::resize(raw_frame(minimap_maybe_roi), out_genshin_screen.imgs.minimap_maybe_hires,
+                        hires_size, 0.0, 0.0, cv::INTER_AREA);
+                    out_genshin_screen.imgs.minimap_maybe_hires_scale =
+                        static_cast<float>(hires_size.width) / static_cast<float>(scaled_maybe_width);
+                }
+            }
         }
 
         {
@@ -268,11 +298,11 @@ namespace TianLi::Genshin {
                      !genshin_handle.config.is_force_used_no_alpha);
 
                 if (find_minimap(out_genshin_screen, *out_minimap))
-                {                    
+                {   
                     s_minimap_is_found = true;
                     out_minimap->is_minimap_fresh = true;
                     out_genshin_screen.hdr_cache.white_point_locked = true;                    
-                    if (out_genshin_screen.config.is_controller_mode)
+                    if (out_genshin_screen.config.is_controller_mode && !out_minimap->is_hires_minimap)
                     {
                         const auto& s = out_genshin_screen.config.controller_ui_scale;
                         cv::resize(out_minimap->img_minimap, out_minimap->img_minimap, cv::Size(),
@@ -291,20 +321,9 @@ namespace TianLi::Genshin {
         const double white_point = is_hdr ? out_genshin_screen.hdr_cache.white_point : 0.0;
 
         // 根据宽高比裁剪帧（原神客户端左上角对齐）
-        int x_size = giFrame.cols;
-        int y_size = giFrame.rows;
-
-        float screen_ratio = static_cast<float>(x_size) / static_cast<float>(y_size);
-        if (screen_ratio > (16.0f / 9.0f))
-        {
-            x_size = static_cast<int>(y_size * (16.0f / 9.0f));
-            y_size = y_size;
-        }
-        else if (screen_ratio < (16.0f / 9.0f))
-        {
-            x_size = x_size;
-            y_size = static_cast<int>(x_size * (9.0f / 16.0f));
-        }
+        const cv::Size2i effective_size = get_effective_size(giFrame.cols, giFrame.rows);
+        const int x_size = effective_size.width;
+        const int y_size = effective_size.height;
 
         // 小地图标定可能性区域（在 tl_sdr 坐标系内，原点 (0,0)）
         out_genshin_screen.rects.icon_sight_maybe = cv::Rect(
