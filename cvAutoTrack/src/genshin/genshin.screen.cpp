@@ -7,6 +7,129 @@ namespace TianLi::Genshin {
     void init_screen_frames(GenshinScreen& out_genshin_screen);
 
     /**
+     * @brief 黑边检测
+     * @param horizontal 水平方向黑边宽度 
+     * @param vertical 垂直方向黑边宽度
+     * @return 检测到黑边返回true，未检测到黑边返回false
+     */
+    inline bool detect_black_border(const cv::Mat& mat, int& horizontal, int& vertical)
+    {
+        //先检查垂直黑边（最有可能出现）
+        int min_line = 0;
+        int max_line = mat.rows / 2 + 1;
+        //大部分情况下无黑边，先检测第一行
+        int cur_line = 0;
+
+        while (min_line < max_line - 1)
+        {
+            uint8_t u8_max_val = 0;
+            float f_max_val = 0;
+
+            int channels = mat.channels();
+            int channels_col = std::min(channels,3);
+
+            int off = mat.cols / 2 - 120;
+            for (int i = off; i < off + 240; i++)
+            {
+                if (mat.depth() == CV_8U)
+                {
+                    for (int c = 0; c < channels_col; c++)
+                    {
+                        u8_max_val = std::max(u8_max_val, mat.ptr<uint8_t>(cur_line)[i * channels + c]);
+                    }
+                }
+
+                else if (mat.depth() == CV_32F)
+                {
+                    for (int c = 0; c < channels_col; c++)
+                    {
+                        f_max_val = std::max(f_max_val, mat.ptr<float>(cur_line)[i * channels + c]);
+                    }
+                }
+            }
+            if (u8_max_val > 16 || f_max_val > 0.00224)      //按线性亮度算
+            {
+                max_line = cur_line;
+            }
+            else {
+                min_line = cur_line;
+            }
+            cur_line = (max_line + min_line) / 2;
+        }
+
+        vertical = cur_line;
+
+        //再检查水平黑边
+        min_line = 0;
+        max_line = mat.cols / 2 + 1;
+        //大部分情况下无黑边，先检测第一行
+        cur_line = 0;
+
+        while (min_line < max_line - 1)
+        {
+            uint8_t u8_max_val = 0;
+            float f_max_val = 0;
+
+            int channels = mat.channels();
+            int channels_col = std::min(channels, 3);
+
+            int off = mat.rows / 2 - 120;
+            for (int i = off; i < off + 240; i++)
+            {
+                if (mat.depth() == CV_8U)
+                {
+                    for (int c = 0; c < channels_col; c++)
+                    {
+                        u8_max_val = std::max(u8_max_val, mat.ptr<uint8_t>(i)[cur_line * channels + c]);
+                    }
+                }
+
+                else if (mat.depth() == CV_32F)
+                {
+                    for (int c = 0; c < channels_col; c++)
+                    {
+                        f_max_val = std::max(f_max_val, mat.ptr<float>(i)[cur_line * channels + c]);
+                    }
+                }
+
+            }
+            if (u8_max_val > 16 || f_max_val > 0.00224)      //按线性亮度算
+            {
+                max_line = cur_line;
+            }
+            else {
+                min_line = cur_line;
+            }
+            cur_line = (max_line + min_line) / 2;
+        }
+
+        horizontal = cur_line;
+        if (horizontal == 0 && vertical == 0)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * @brief 计算16:9有效区域（原神客户端左上角对齐）
+     */
+    inline cv::Size2i get_effective_size(int width, int height)
+    {
+        const float ratio = static_cast<float>(width) / static_cast<float>(height);
+        if (ratio > (16.0f / 9.0f))
+        {
+            width = static_cast<int>(height * (16.0f / 9.0f));
+        }
+        else if (ratio < (16.0f / 9.0f))
+        {
+            height = static_cast<int>(width * (9.0f / 16.0f));
+        }
+        return { width, height };
+    }
+
+    /**
      * @brief 从 HDR 帧左上角 ROI 采样白点值（只扫 R 通道）
      */
     inline double detect_white_point(const cv::Mat& hdr_rgba)
@@ -72,6 +195,9 @@ namespace TianLi::Genshin {
         auto& giFrame = out_genshin_screen.img_screen;
 
         auto now_time = std::chrono::system_clock::now();
+
+        static bool s_minimap_is_found = false;     //是否识别到地图，用于跳过部分初始化步骤
+
         if (std::chrono::duration_cast<std::chrono::milliseconds>(now_time - out_genshin_screen.last_time).count() > 20 || giFrame.empty())
         {
             out_genshin_screen.last_time = now_time;
@@ -85,7 +211,33 @@ namespace TianLi::Genshin {
             {
                 raw_frame.convertTo(raw_frame, CV_32F);
             }
-            cv::resize(raw_frame, giFrame, genshin_handle.size_frame);
+
+            //先做黑边检测，预处理黑边
+            static int black_border_h{}, black_border_v{};
+            static bool need_clip = false;
+            static cv::Size2i clip_size = genshin_handle.size_frame;
+            if ((s_minimap_is_found && need_clip) || (need_clip = detect_black_border(raw_frame, black_border_h, black_border_v)))
+            {
+                raw_frame = raw_frame(cv::Rect2i(black_border_h, black_border_v,
+                    raw_frame.cols - 2 * black_border_h, raw_frame.rows - 2 * black_border_v));
+
+                //修正size_frame
+                float fx = static_cast<float>(raw_frame.cols) / raw_frame.rows;
+                if (fx >= 16.0f / 9.0f)
+                {
+                    //宽型
+                    clip_size.height = 1080;
+                    clip_size.width = 1080 * fx;
+                }
+                else
+                {
+                    //高型
+                    clip_size.height = 1920 / fx;
+                    clip_size.width = 1920;
+                }
+            }
+            cv::resize(raw_frame, giFrame, clip_size);
+        }
         }
 
         {
@@ -117,6 +269,7 @@ namespace TianLi::Genshin {
 
                 if (find_minimap(out_genshin_screen, *out_minimap))
                 {                    
+                    s_minimap_is_found = true;
                     out_minimap->is_minimap_fresh = true;
                     out_genshin_screen.hdr_cache.white_point_locked = true;                    
                     if (out_genshin_screen.config.is_controller_mode)
