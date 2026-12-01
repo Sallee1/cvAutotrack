@@ -16,7 +16,7 @@ namespace TianLi::Genshin {
     {
         //先检查垂直黑边（最有可能出现）
         int min_line = 0;
-        int max_line = mat.rows / 2 + 1;
+        int max_line = mat.rows / 4 + 1;
         //大部分情况下无黑边，先检测第一行
         int cur_line = 0;
 
@@ -61,7 +61,7 @@ namespace TianLi::Genshin {
 
         //再检查水平黑边
         min_line = 0;
-        max_line = mat.cols / 2 + 1;
+        max_line = mat.cols / 4 + 1;
         //大部分情况下无黑边，先检测第一行
         cur_line = 0;
 
@@ -216,7 +216,14 @@ namespace TianLi::Genshin {
             static int black_border_h{}, black_border_v{};
             static bool need_clip = false;
             static cv::Size2i clip_size = genshin_handle.size_frame;
-            if ((s_minimap_is_found && need_clip) || (need_clip = detect_black_border(raw_frame, black_border_h, black_border_v)))
+
+            if (!s_minimap_is_found)
+            {
+                need_clip = detect_black_border(raw_frame, black_border_h, black_border_v);
+            }
+
+
+            if (need_clip)
             {
                 raw_frame = raw_frame(cv::Rect2i(black_border_h, black_border_v,
                     raw_frame.cols - 2 * black_border_h, raw_frame.rows - 2 * black_border_v));
