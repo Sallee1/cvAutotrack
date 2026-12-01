@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "FaissIndexedMatcher.h"
+#include "HnswPruner.h"
+#include "utils/log/cvat_logger.h"
 #include "utils/utils.userenv.h"
 
 #include <faiss/IndexBinaryFlat.h>
@@ -11,6 +13,7 @@
 
 #include <omp.h>
 #include <cstring>
+#include <exception>
 #include <utility>
 #include <vector>
 
@@ -61,9 +64,10 @@ namespace {
 	};
 }
 
-FaissIndexedMatcher::FaissIndexedMatcher(FactoryFunc factory)
+FaissIndexedMatcher::FaissIndexedMatcher(FactoryFunc factory, float hnsw_prune_alpha)
 	: m_factory(std::move(factory))
 	, m_max_search_threads(TianLi::Utils::UserEnv::get_default_search_thread_limit())
+	, m_hnsw_prune_alpha(hnsw_prune_alpha)
 {
 }
 
@@ -97,6 +101,51 @@ void FaissIndexedMatcher::build(const cv::Mat& train_descriptors)
 #endif
 	idx->train(nb, data);
 	idx->add(nb, data);
+
+	// HNSW level-0 后置 RNG 剪枝：只改 neighbors，不改 cum/offsets/levels。
+	// 失败时保留当前图，不让一次优化阻断索引构建。
+	if (m_hnsw_prune_alpha > 0.0f)
+	{
+		if (auto* hnsw_index = dynamic_cast<faiss::IndexBinaryHNSW*>(idx.get()))
+		{
+			if (d % 8 != 0 ||
+			    hnsw_index->hnsw.levels.size() != static_cast<size_t>(nb))
+			{
+				LOGW("HNSW prune skipped: descriptor/index mismatch (d={}, ntotal={}, nb={})",
+				     d, hnsw_index->hnsw.levels.size(), nb);
+			}
+			else
+			{
+				try
+				{
+					const auto prune_begin = std::chrono::steady_clock::now();
+					const auto stats = TianLi::Match::HnswPrune::prune_level0(
+						hnsw_index->hnsw, data, static_cast<size_t>(d) / 8,
+						m_hnsw_prune_alpha);
+					const auto prune_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+						std::chrono::steady_clock::now() - prune_begin).count();
+					const double kept_pct = stats.level0_before == 0 ? 0.0
+						: 100.0 * static_cast<double>(stats.level0_after) /
+						  static_cast<double>(stats.level0_before);
+					LOGI("HNSW level0 prune: alpha={:.2f}, edges {} -> {} ({:.1f}% kept), nodes={}, skipped={}, {} ms",
+					     m_hnsw_prune_alpha, stats.level0_before, stats.level0_after,
+					     kept_pct, stats.nodes_touched, stats.nodes_skipped, prune_ms);
+					if (stats.nodes_skipped > 0)
+						LOGW("HNSW prune skipped {} nodes (level-0 capacity over limit)",
+						     stats.nodes_skipped);
+				}
+				catch (const std::exception& e)
+				{
+					LOGW("HNSW level0 prune failed, keeping current index: {}", e.what());
+				}
+				catch (...)
+				{
+					LOGW("HNSW level0 prune failed, keeping current index");
+				}
+			}
+		}
+	}
+
 #ifdef _CVAT_DEBUG_LOG
     auto __build_index_time_len = std::chrono::steady_clock::now() - __begin_time;
     printf("[DEBUG] 索引构建耗时：%lld ms\n", std::chrono::duration_cast<std::chrono::milliseconds>(__build_index_time_len).count());

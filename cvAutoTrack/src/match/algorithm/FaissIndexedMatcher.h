@@ -19,7 +19,10 @@ public:
 	using FactoryFunc = std::function<std::unique_ptr<faiss::IndexBinary>(int d, int nb)>;
 	/// @param factory 索引工厂: (int d, int nb) → faiss::IndexBinary*
 	///               nb 为训练向量数，工厂可用 nb 自动推算适合的参数。
-	explicit FaissIndexedMatcher(FactoryFunc factory);
+	/// @param hnsw_prune_alpha IndexBinaryHNSW level-0 后置剪枝 alpha：
+	///               <=0 关闭（默认）；1.0 标准 RNG；>1 保留更多边。
+	///               仅对 HNSW 索引生效，必须在首次 build() 前设置。
+	explicit FaissIndexedMatcher(FactoryFunc factory, float hnsw_prune_alpha = 0.0f);
 	~FaissIndexedMatcher() override;
 
 	void build(const cv::Mat& train_descriptors) override;
@@ -42,6 +45,7 @@ private:
 	cv::Mat m_train_descriptors;
 	FactoryFunc m_factory;
 	int m_max_search_threads;
+	float m_hnsw_prune_alpha;
 };
 
 /// 预定义 Faiss 索引工厂

@@ -65,3 +65,9 @@ option(CVAT_BUILD_CACHE_CODEC_TEST "构建 CacheCodec 验证程序" OFF)
 if(CVAT_BUILD_CACHE_CODEC_TEST)
     add_subdirectory(impl/Cpp/TEST_CacheCodec)
 endif()
+
+# HNSW level-0 剪枝器验证程序（默认关闭）
+option(CVAT_BUILD_HNSW_PRUNE_TEST "构建 HnswPruner 验证程序" OFF)
+if(CVAT_BUILD_HNSW_PRUNE_TEST)
+    add_subdirectory(impl/Cpp/TEST_HnswPrune)
+endif()

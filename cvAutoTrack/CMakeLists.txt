@@ -91,6 +91,7 @@ set(CVAT_HEADERS
     
     src/match/algorithm/FlannIndexedMatcher.h
     src/match/algorithm/FaissIndexedMatcher.h
+    src/match/algorithm/HnswPruner.h
     src/match/algorithm/IIndexedMatchAlgorithm.h
     src/match/algorithm/OpenCVBFMatcher.h
     src/match/detector/FASTFeatureDetector.h
@@ -111,6 +112,14 @@ set(CVAT_HEADERS
     src/utils/utils.userenv.h
     src/utils/log/cvat_logger.h
 )
+
+# HNSW level-0 剪枝器：独立静态库，避免拖入 OpenCV/PCH，便于独立测试
+add_library(cvat_hnsw_prune STATIC
+    src/match/algorithm/HnswPruner.cpp
+)
+target_include_directories(cvat_hnsw_prune PRIVATE ${CVAT_INCLUDE_DIRS})
+target_link_libraries(cvat_hnsw_prune PUBLIC faiss OpenMP::OpenMP_CXX)
+set_target_properties(cvat_hnsw_prune PROPERTIES VS_GLOBAL_VcpkgEnabled "false")
 
 add_library(cvAutoTrack SHARED ${CVAT_HEADERS} ${CVAT_SOURCES})
 
@@ -151,6 +160,7 @@ target_link_libraries(cvAutoTrack PRIVATE
 
     # faiss
     faiss
+    cvat_hnsw_prune
 
     # zstd（单文件缓存压缩）
     zstd::libzstd_static

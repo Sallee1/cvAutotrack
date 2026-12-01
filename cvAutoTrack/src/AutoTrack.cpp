@@ -29,6 +29,12 @@
 
 #include <cinttypes>
 
+namespace {
+	// HNSW level-0 后置剪枝 alpha：0 关闭；1.0 标准 RNG；>1 保留更多边。
+	// 位于 src/ 下，修改后会改变源码指纹，构建出的新版本会使旧缓存自动失效。
+	constexpr float kHnswLevel0PruneAlpha = 1.0f;
+}
+
 AutoTrack::AutoTrack()
 {
 	cvat::log::init();
@@ -48,7 +54,7 @@ AutoTrack::AutoTrack()
 		auto fast_detector = cv::makePtr<FASTFeatureDetector>(16, true);
 		auto teblid_desc = cv::xfeatures2d::TEBLID::create(5.0f, cv::xfeatures2d::TEBLID::SIZE_256_BITS);
 		auto bf_matcher = std::make_shared<OpenCVBFMatcher>(cv::NORM_HAMMING, false);
-		auto faiss_idx = std::make_shared<FaissIndexedMatcher>(faiss_factory::hnsw(32));
+		auto faiss_idx = std::make_shared<FaissIndexedMatcher>(faiss_factory::hnsw(32), kHnswLevel0PruneAlpha);
 
 		// 瓦片 matcher：detect=FAST, desc=TEBLID, 共享索引
 		auto tile_matcher = std::make_shared<IMatcher>();
